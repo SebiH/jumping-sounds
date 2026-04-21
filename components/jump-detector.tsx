@@ -25,7 +25,7 @@ export function JumpDetector({ accelerometer, isRecording }: JumpDetectorProps) 
     clearJumps,
   } = useJumpDetection()
 
-  const { playAnimalSound, playWalkingSound, setEnabled, initAudio, startKeepAlive, stopKeepAlive, isKeepAliveActive, selectedAnimal, setSelectedAnimal } = useAnimalSounds()
+  const { playAnimalSound, playWalkingSound, setEnabled, initAudio, startKeepAlive, stopKeepAlive, isKeepAliveActive, selectedAnimal, setSelectedAnimal, soundMode, setSoundMode } = useAnimalSounds()
   const [soundEnabled, setSoundEnabled] = useState(true)
   const lastJumpIdRef = useRef<number | null>(null)
   const lastStepIdRef = useRef<number | null>(null)
@@ -162,6 +162,25 @@ export function JumpDetector({ accelerometer, isRecording }: JumpDetectorProps) 
             {animal === "random" && "Random Mix"}
           </Button>
         ))}
+      </div>
+
+      {/* Sound Mode Toggle */}
+      <div className="flex items-center gap-2">
+        <span className="text-sm text-muted-foreground">Style:</span>
+        <Button
+          variant={soundMode === "cartoon" ? "default" : "outline"}
+          size="sm"
+          onClick={() => { initAudio(); setSoundMode("cartoon") }}
+        >
+          Cartoon
+        </Button>
+        <Button
+          variant={soundMode === "realistic" ? "default" : "outline"}
+          size="sm"
+          onClick={() => { initAudio(); setSoundMode("realistic") }}
+        >
+          Realistic
+        </Button>
       </div>
 
       {/* Last Jump Display */}

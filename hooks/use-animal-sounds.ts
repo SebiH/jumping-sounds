@@ -55,6 +55,7 @@ export function useAnimalSounds() {
   const [isKeepAliveActive, setIsKeepAliveActive] = useState(false)
   const [selectedAnimal, setSelectedAnimal] = useState<AnimalType>("frog")
   const [isAudioReady, setIsAudioReady] = useState(false)
+  const [soundMode, setSoundMode] = useState<"cartoon" | "realistic">("cartoon")
 
   // Initialize and unlock AudioContext for iOS.
   // Must be called synchronously within a user gesture (touchstart / click).
@@ -409,6 +410,293 @@ export function useAnimalSounds() {
     voiceOsc.stop(startTime + params.duration + 0.05)
   }, [])
 
+  // --- Realistic jump sounds ---
+
+  // FROG realistic: deep ribbit with noisy "r" onset, odd-harmonic voice, tremolo
+  const playFrogSoundRealistic = useCallback((ctx: AudioContext, startTime: number, params: { baseFreq: number; duration: number; pitch: number }, volume: number) => {
+    const freq = params.baseFreq * params.pitch * 0.65
+
+    // Noisy "r" consonant attack
+    const attackLen = Math.ceil(ctx.sampleRate * 0.05)
+    const attackBuf = ctx.createBuffer(1, attackLen, ctx.sampleRate)
+    const attackData = attackBuf.getChannelData(0)
+    for (let i = 0; i < attackLen; i++) attackData[i] = Math.random() * 2 - 1
+    const attackSrc = ctx.createBufferSource()
+    attackSrc.buffer = attackBuf
+    const attackFilter = ctx.createBiquadFilter()
+    attackFilter.type = "bandpass"
+    attackFilter.frequency.value = Math.max(freq * 2, 400)
+    attackFilter.Q.value = 2
+    const attackGain = ctx.createGain()
+    attackGain.gain.setValueAtTime(volume * 0.5, startTime)
+    attackGain.gain.exponentialRampToValueAtTime(0.001, startTime + 0.05)
+    attackSrc.connect(attackFilter)
+    attackFilter.connect(attackGain)
+    attackGain.connect(ctx.destination)
+
+    // Tonal body — rich odd harmonics (frog larynx characteristic)
+    const osc = ctx.createOscillator()
+    const real = new Float32Array([0, 1, 0.05, 0.6, 0.03, 0.3, 0.02, 0.15, 0.01])
+    const imag = new Float32Array(real.length).fill(0)
+    osc.setPeriodicWave(ctx.createPeriodicWave(real, imag))
+
+    const bodyFilter = ctx.createBiquadFilter()
+    bodyFilter.type = "lowshelf"
+    bodyFilter.frequency.value = freq * 0.8
+    bodyFilter.gain.value = 10
+
+    const f1 = ctx.createBiquadFilter()
+    f1.type = "bandpass"
+    f1.frequency.setValueAtTime(Math.max(freq * 2.2, 350), startTime)
+    f1.Q.value = 5
+
+    const f2 = ctx.createBiquadFilter()
+    f2.type = "bandpass"
+    f2.frequency.setValueAtTime(Math.max(freq * 4.5, 800), startTime)
+    f2.Q.value = 7
+
+    // ~28 Hz tremolo characteristic of real frog calls
+    const tremoloLFO = ctx.createOscillator()
+    const tremoloDepth = ctx.createGain()
+    tremoloLFO.frequency.value = 28
+    tremoloDepth.gain.value = 0.3
+    const tremoloBase = ctx.createGain()
+    tremoloBase.gain.value = 0.7
+    tremoloLFO.connect(tremoloDepth)
+    tremoloDepth.connect(tremoloBase.gain)
+
+    const oscGain = ctx.createGain()
+    const masterGain = ctx.createGain()
+    masterGain.gain.value = 2.8
+
+    osc.connect(bodyFilter)
+    bodyFilter.connect(f1)
+    f1.connect(f2)
+    f2.connect(oscGain)
+    oscGain.connect(tremoloBase)
+    tremoloBase.connect(masterGain)
+    masterGain.connect(ctx.destination)
+
+    osc.frequency.setValueAtTime(freq * 1.15, startTime)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.8, startTime + params.duration * 0.4)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.65, startTime + params.duration)
+
+    oscGain.gain.setValueAtTime(0, startTime)
+    oscGain.gain.linearRampToValueAtTime(volume, startTime + 0.018)
+    oscGain.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration)
+
+    osc.start(startTime)
+    osc.stop(startTime + params.duration + 0.05)
+    tremoloLFO.start(startTime)
+    tremoloLFO.stop(startTime + params.duration + 0.05)
+    attackSrc.start(startTime)
+    attackSrc.stop(startTime + 0.06)
+  }, [])
+
+  // DUCK realistic: sawtooth with high-Q bandpass sweeping down — the defining quack character
+  const playDuckSoundRealistic = useCallback((ctx: AudioContext, startTime: number, params: { baseFreq: number; duration: number; pitch: number }, volume: number) => {
+    const freq = params.baseFreq * params.pitch
+
+    const osc = ctx.createOscillator()
+    osc.type = "sawtooth"
+
+    // Moving bandpass is what makes a quack sound like a quack
+    const quackBP = ctx.createBiquadFilter()
+    quackBP.type = "bandpass"
+    quackBP.Q.value = 10
+    quackBP.frequency.setValueAtTime(freq * 5.5, startTime)
+    quackBP.frequency.exponentialRampToValueAtTime(freq * 1.8, startTime + params.duration * 0.55)
+    quackBP.frequency.linearRampToValueAtTime(freq * 1.4, startTime + params.duration)
+
+    const nasalPeak = ctx.createBiquadFilter()
+    nasalPeak.type = "peaking"
+    nasalPeak.frequency.setValueAtTime(freq * 3, startTime)
+    nasalPeak.Q.value = 3
+    nasalPeak.gain.value = 8
+
+    const hp = ctx.createBiquadFilter()
+    hp.type = "highpass"
+    hp.frequency.value = freq * 0.6
+
+    const oscGain = ctx.createGain()
+    const masterGain = ctx.createGain()
+    masterGain.gain.value = 2.3
+
+    osc.connect(hp)
+    hp.connect(quackBP)
+    quackBP.connect(nasalPeak)
+    nasalPeak.connect(oscGain)
+    oscGain.connect(masterGain)
+    masterGain.connect(ctx.destination)
+
+    osc.frequency.setValueAtTime(freq * 0.75, startTime)
+    osc.frequency.linearRampToValueAtTime(freq * 1.45, startTime + params.duration * 0.1)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.55, startTime + params.duration)
+
+    oscGain.gain.setValueAtTime(0, startTime)
+    oscGain.gain.linearRampToValueAtTime(volume, startTime + 0.01)
+    oscGain.gain.setValueAtTime(volume * 0.85, startTime + params.duration * 0.25)
+    oscGain.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration)
+
+    // Breathiness layer
+    const noiseLen = Math.ceil(ctx.sampleRate * Math.min(params.duration, 0.3))
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
+    const nd = noiseBuf.getChannelData(0)
+    for (let i = 0; i < noiseLen; i++) nd[i] = Math.random() * 2 - 1
+    const noiseSrc = ctx.createBufferSource()
+    noiseSrc.buffer = noiseBuf
+    const nf = ctx.createBiquadFilter()
+    nf.type = "bandpass"
+    nf.frequency.value = 2500
+    nf.Q.value = 1.2
+    const ng = ctx.createGain()
+    ng.gain.setValueAtTime(volume * 0.18, startTime)
+    ng.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration * 0.4)
+    noiseSrc.connect(nf)
+    nf.connect(ng)
+    ng.connect(ctx.destination)
+
+    osc.start(startTime)
+    osc.stop(startTime + params.duration + 0.05)
+    noiseSrc.start(startTime)
+    noiseSrc.stop(startTime + Math.min(params.duration, 0.35))
+  }, [])
+
+  // DOG realistic: explosive onset, rich harmonics, large noise burst
+  const playDogSoundRealistic = useCallback((ctx: AudioContext, startTime: number, params: { baseFreq: number; duration: number; pitch: number }, volume: number) => {
+    const freq = params.baseFreq * params.pitch * 0.85
+
+    const osc = ctx.createOscillator()
+    const real = new Float32Array([0, 1, 0.9, 0.75, 0.55, 0.4, 0.3, 0.22, 0.15, 0.1, 0.06])
+    const imag = new Float32Array(real.length).fill(0)
+    osc.setPeriodicWave(ctx.createPeriodicWave(real, imag))
+
+    const barkPeak = ctx.createBiquadFilter()
+    barkPeak.type = "peaking"
+    barkPeak.frequency.setValueAtTime(freq * 2.5, startTime)
+    barkPeak.Q.value = 4
+    barkPeak.gain.value = 14
+
+    const chestShelf = ctx.createBiquadFilter()
+    chestShelf.type = "lowshelf"
+    chestShelf.frequency.value = 160
+    chestShelf.gain.value = 10
+
+    const lp = ctx.createBiquadFilter()
+    lp.type = "lowpass"
+    lp.frequency.value = freq * 9
+
+    const oscGain = ctx.createGain()
+    const masterGain = ctx.createGain()
+    masterGain.gain.value = 2.2
+
+    osc.connect(barkPeak)
+    barkPeak.connect(chestShelf)
+    chestShelf.connect(lp)
+    lp.connect(oscGain)
+    oscGain.connect(masterGain)
+    masterGain.connect(ctx.destination)
+
+    // Woof pitch: high onset, sharp drop
+    osc.frequency.setValueAtTime(freq * 2.0, startTime)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.9, startTime + params.duration * 0.2)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.5, startTime + params.duration)
+
+    oscGain.gain.setValueAtTime(0, startTime)
+    oscGain.gain.linearRampToValueAtTime(volume * 1.2, startTime + 0.006)
+    oscGain.gain.setValueAtTime(volume * 0.75, startTime + params.duration * 0.3)
+    oscGain.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration)
+
+    // Large noise burst at bark onset
+    const noiseLen = Math.ceil(ctx.sampleRate * Math.min(params.duration * 0.45, 0.25))
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
+    const nd = noiseBuf.getChannelData(0)
+    for (let i = 0; i < noiseLen; i++) nd[i] = Math.random() * 2 - 1
+    const noiseSrc = ctx.createBufferSource()
+    noiseSrc.buffer = noiseBuf
+    const nf = ctx.createBiquadFilter()
+    nf.type = "bandpass"
+    nf.frequency.value = freq * 3.5
+    nf.Q.value = 1.5
+    const ng = ctx.createGain()
+    ng.gain.setValueAtTime(volume * 0.4, startTime)
+    ng.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration * 0.35)
+    noiseSrc.connect(nf)
+    nf.connect(ng)
+    ng.connect(ctx.destination)
+
+    osc.start(startTime)
+    osc.stop(startTime + params.duration + 0.05)
+    noiseSrc.start(startTime)
+    noiseSrc.stop(startTime + Math.min(params.duration * 0.5, 0.3))
+  }, [])
+
+  // CAT realistic: formant sweep (ee→ow) + 7 Hz vibrato
+  const playCatSoundRealistic = useCallback((ctx: AudioContext, startTime: number, params: { baseFreq: number; duration: number; pitch: number }, volume: number) => {
+    const freq = params.baseFreq * params.pitch
+
+    const osc = ctx.createOscillator()
+    const real = new Float32Array([0, 1, 0.22, 0.08, 0.04, 0.02])
+    const imag = new Float32Array(real.length).fill(0)
+    osc.setPeriodicWave(ctx.createPeriodicWave(real, imag))
+
+    // Formant 1: "ee" high → "ow" lower (the meow vowel change)
+    const f1 = ctx.createBiquadFilter()
+    f1.type = "bandpass"
+    f1.Q.value = 6
+    f1.frequency.setValueAtTime(freq * 5.5, startTime)
+    f1.frequency.linearRampToValueAtTime(freq * 2.2, startTime + params.duration * 0.65)
+    f1.frequency.exponentialRampToValueAtTime(freq * 1.6, startTime + params.duration)
+
+    const f2 = ctx.createBiquadFilter()
+    f2.type = "bandpass"
+    f2.Q.value = 4
+    f2.frequency.setValueAtTime(freq * 9, startTime)
+    f2.frequency.linearRampToValueAtTime(freq * 3.5, startTime + params.duration * 0.65)
+
+    const nasalPeak = ctx.createBiquadFilter()
+    nasalPeak.type = "peaking"
+    nasalPeak.frequency.setValueAtTime(freq * 4, startTime)
+    nasalPeak.Q.value = 4
+    nasalPeak.gain.value = 5
+
+    // 7 Hz vibrato — characteristic of cat vocalisations
+    const vibratoLFO = ctx.createOscillator()
+    const vibratoDepth = ctx.createGain()
+    vibratoLFO.frequency.value = 7
+    vibratoDepth.gain.value = freq * 0.07
+    vibratoLFO.connect(vibratoDepth)
+    vibratoDepth.connect(osc.frequency)
+
+    const oscGain = ctx.createGain()
+    const masterGain = ctx.createGain()
+    masterGain.gain.value = 2.5
+
+    osc.connect(f1)
+    f1.connect(f2)
+    f2.connect(nasalPeak)
+    nasalPeak.connect(oscGain)
+    oscGain.connect(masterGain)
+    masterGain.connect(ctx.destination)
+
+    osc.frequency.setValueAtTime(freq * 0.82, startTime)
+    osc.frequency.linearRampToValueAtTime(freq * 1.3, startTime + params.duration * 0.28)
+    osc.frequency.linearRampToValueAtTime(freq * 1.1, startTime + params.duration * 0.6)
+    osc.frequency.exponentialRampToValueAtTime(freq * 0.72, startTime + params.duration)
+
+    // Envelope: quiet "m" lip-closure onset, swells open, fades
+    oscGain.gain.setValueAtTime(0, startTime)
+    oscGain.gain.linearRampToValueAtTime(volume * 0.28, startTime + params.duration * 0.07)
+    oscGain.gain.linearRampToValueAtTime(volume, startTime + params.duration * 0.28)
+    oscGain.gain.linearRampToValueAtTime(volume * 0.65, startTime + params.duration * 0.7)
+    oscGain.gain.exponentialRampToValueAtTime(0.001, startTime + params.duration)
+
+    osc.start(startTime)
+    osc.stop(startTime + params.duration + 0.05)
+    vibratoLFO.start(startTime)
+    vibratoLFO.stop(startTime + params.duration + 0.05)
+  }, [])
+
   // --- Walking sounds (soft, short, rounded — no sharp transients) ---
 
   // FROG walk: a tiny soft "bup" — gentle sine blip with a mild body resonance
@@ -522,6 +810,158 @@ export function useAnimalSounds() {
     osc.stop(t + 0.12)
   }, [])
 
+  // --- Realistic walking sounds ---
+
+  // FROG walk realistic: noisy "thp" thud + tiny resonant blip
+  const playFrogWalkRealistic = useCallback((ctx: AudioContext) => {
+    const t = ctx.currentTime
+
+    const noiseLen = Math.ceil(ctx.sampleRate * 0.04)
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
+    const nd = noiseBuf.getChannelData(0)
+    for (let i = 0; i < noiseLen; i++) nd[i] = Math.random() * 2 - 1
+    const noiseSrc = ctx.createBufferSource()
+    noiseSrc.buffer = noiseBuf
+    const nf = ctx.createBiquadFilter()
+    nf.type = "bandpass"
+    nf.frequency.value = 500
+    nf.Q.value = 2
+    const ng = ctx.createGain()
+    ng.gain.setValueAtTime(0.2, t)
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.04)
+    noiseSrc.connect(nf)
+    nf.connect(ng)
+    ng.connect(ctx.destination)
+
+    const osc = ctx.createOscillator()
+    const rr = new Float32Array([0, 1, 0.05, 0.4, 0.02, 0.2])
+    osc.setPeriodicWave(ctx.createPeriodicWave(rr, new Float32Array(rr.length).fill(0)))
+    const f1 = ctx.createBiquadFilter()
+    f1.type = "bandpass"
+    f1.frequency.value = 350
+    f1.Q.value = 4
+    const gain = ctx.createGain()
+    osc.connect(f1)
+    f1.connect(gain)
+    gain.connect(ctx.destination)
+    osc.frequency.setValueAtTime(280, t)
+    osc.frequency.exponentialRampToValueAtTime(200, t + 0.07)
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.28, t + 0.012)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.08)
+
+    osc.start(t); osc.stop(t + 0.1)
+    noiseSrc.start(t); noiseSrc.stop(t + 0.05)
+  }, [])
+
+  // DUCK walk realistic: muted sawtooth with descending bandpass sweep
+  const playDuckWalkRealistic = useCallback((ctx: AudioContext) => {
+    const t = ctx.currentTime
+
+    const osc = ctx.createOscillator()
+    osc.type = "sawtooth"
+    const bp = ctx.createBiquadFilter()
+    bp.type = "bandpass"
+    bp.Q.value = 8
+    bp.frequency.setValueAtTime(1400, t)
+    bp.frequency.exponentialRampToValueAtTime(600, t + 0.07)
+    const lp = ctx.createBiquadFilter()
+    lp.type = "lowpass"
+    lp.frequency.value = 1000
+    const gain = ctx.createGain()
+    osc.connect(bp)
+    bp.connect(lp)
+    lp.connect(gain)
+    gain.connect(ctx.destination)
+
+    osc.frequency.setValueAtTime(230, t)
+    osc.frequency.linearRampToValueAtTime(280, t + 0.015)
+    osc.frequency.exponentialRampToValueAtTime(200, t + 0.08)
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.25, t + 0.012)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09)
+
+    osc.start(t); osc.stop(t + 0.11)
+  }, [])
+
+  // DOG walk realistic: soft filtered-noise pant with gentle tonal undertone
+  const playDogWalkRealistic = useCallback((ctx: AudioContext) => {
+    const t = ctx.currentTime
+
+    const noiseLen = Math.ceil(ctx.sampleRate * 0.09)
+    const noiseBuf = ctx.createBuffer(1, noiseLen, ctx.sampleRate)
+    const nd = noiseBuf.getChannelData(0)
+    for (let i = 0; i < noiseLen; i++) nd[i] = Math.random() * 2 - 1
+    const noiseSrc = ctx.createBufferSource()
+    noiseSrc.buffer = noiseBuf
+    const nf = ctx.createBiquadFilter()
+    nf.type = "bandpass"
+    nf.frequency.value = 800
+    nf.Q.value = 1.2
+    const ng = ctx.createGain()
+    ng.gain.setValueAtTime(0, t)
+    ng.gain.linearRampToValueAtTime(0.22, t + 0.02)
+    ng.gain.exponentialRampToValueAtTime(0.001, t + 0.09)
+    noiseSrc.connect(nf)
+    nf.connect(ng)
+    ng.connect(ctx.destination)
+
+    const osc = ctx.createOscillator()
+    const rr = new Float32Array([0, 1, 0.5])
+    osc.setPeriodicWave(ctx.createPeriodicWave(rr, new Float32Array(rr.length).fill(0)))
+    const lpf = ctx.createBiquadFilter()
+    lpf.type = "lowpass"
+    lpf.frequency.value = 500
+    const gain = ctx.createGain()
+    osc.connect(lpf)
+    lpf.connect(gain)
+    gain.connect(ctx.destination)
+    osc.frequency.setValueAtTime(180, t)
+    osc.frequency.exponentialRampToValueAtTime(120, t + 0.08)
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.18, t + 0.015)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09)
+
+    osc.start(t); osc.stop(t + 0.11)
+    noiseSrc.start(t); noiseSrc.stop(t + 0.1)
+  }, [])
+
+  // CAT walk realistic: tiny "mrr" with 7 Hz vibrato and formant shift
+  const playCatWalkRealistic = useCallback((ctx: AudioContext) => {
+    const t = ctx.currentTime
+
+    const osc = ctx.createOscillator()
+    osc.type = "sine"
+
+    const vibLFO = ctx.createOscillator()
+    const vibDepth = ctx.createGain()
+    vibLFO.frequency.value = 7
+    vibDepth.gain.value = 22
+    vibLFO.connect(vibDepth)
+    vibDepth.connect(osc.frequency)
+
+    const f1 = ctx.createBiquadFilter()
+    f1.type = "bandpass"
+    f1.Q.value = 5
+    f1.frequency.setValueAtTime(2200, t)
+    f1.frequency.linearRampToValueAtTime(1200, t + 0.07)
+
+    const gain = ctx.createGain()
+    osc.connect(f1)
+    f1.connect(gain)
+    gain.connect(ctx.destination)
+
+    osc.frequency.setValueAtTime(440, t)
+    osc.frequency.linearRampToValueAtTime(520, t + 0.02)
+    osc.frequency.exponentialRampToValueAtTime(380, t + 0.08)
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.28, t + 0.015)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09)
+
+    osc.start(t); osc.stop(t + 0.11)
+    vibLFO.start(t); vibLFO.stop(t + 0.11)
+  }, [])
+
   const playWalkingSound = useCallback((animal?: AnimalType) => {
     if (!isEnabledRef.current) return
 
@@ -539,9 +979,11 @@ export function useAnimalSounds() {
       animalToPlay = animals[Math.floor(Math.random() * animals.length)]
     }
 
-    const fn = { frog: playFrogWalk, duck: playDuckWalk, dog: playDogWalk, cat: playCatWalk }[animalToPlay]
-    fn(ctx)
-  }, [selectedAnimal, playFrogWalk, playDuckWalk, playDogWalk, playCatWalk])
+    const fns = soundMode === "realistic"
+      ? { frog: playFrogWalkRealistic, duck: playDuckWalkRealistic, dog: playDogWalkRealistic, cat: playCatWalkRealistic }
+      : { frog: playFrogWalk, duck: playDuckWalk, dog: playDogWalk, cat: playCatWalk }
+    fns[animalToPlay](ctx)
+  }, [soundMode, selectedAnimal, playFrogWalk, playDuckWalk, playDogWalk, playCatWalk, playFrogWalkRealistic, playDuckWalkRealistic, playDogWalkRealistic, playCatWalkRealistic])
 
   const playAnimalSound = useCallback((heightCm: number, animal?: AnimalType) => {
     if (!isEnabledRef.current) return
@@ -571,19 +1013,17 @@ export function useAnimalSounds() {
 
     const now = ctx.currentTime
 
-    const playSoundFn = {
-      frog: playFrogSound,
-      duck: playDuckSound,
-      dog: playDogSound,
-      cat: playCatSound,
-    }[animalToPlay]
+    const soundFns = soundMode === "realistic"
+      ? { frog: playFrogSoundRealistic, duck: playDuckSoundRealistic, dog: playDogSoundRealistic, cat: playCatSoundRealistic }
+      : { frog: playFrogSound, duck: playDuckSound, dog: playDogSound, cat: playCatSound }
+    const playSoundFn = soundFns[animalToPlay]
 
     for (let i = 0; i < params.sounds; i++) {
       const soundDelay = i * (params.duration * 0.7 + Math.random() * 0.05)
       const soundVolume = baseVolume * (i === 0 ? 1 : 0.85 + Math.random() * 0.15)
       playSoundFn(ctx, now + soundDelay, params, soundVolume)
     }
-  }, [initAudio, selectedAnimal, playFrogSound, playDuckSound, playDogSound, playCatSound])
+  }, [initAudio, soundMode, selectedAnimal, playFrogSound, playDuckSound, playDogSound, playCatSound, playFrogSoundRealistic, playDuckSoundRealistic, playDogSoundRealistic, playCatSoundRealistic])
 
   const setEnabled = useCallback((enabled: boolean) => {
     isEnabledRef.current = enabled
@@ -600,5 +1040,7 @@ export function useAnimalSounds() {
     isAudioReady,
     selectedAnimal,
     setSelectedAnimal,
+    soundMode,
+    setSoundMode,
   }
 }
