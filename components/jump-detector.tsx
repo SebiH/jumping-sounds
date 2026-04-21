@@ -15,6 +15,7 @@ export function JumpDetector({ accelerometer, isRecording }: JumpDetectorProps) 
   const {
     jumps,
     lastJump,
+    lastStep,
     currentJump,
     isDetecting,
     stats,
@@ -24,9 +25,10 @@ export function JumpDetector({ accelerometer, isRecording }: JumpDetectorProps) 
     clearJumps,
   } = useJumpDetection()
 
-  const { playAnimalSound, setEnabled, initAudio, startKeepAlive, stopKeepAlive, isKeepAliveActive, selectedAnimal, setSelectedAnimal } = useAnimalSounds()
+  const { playAnimalSound, playWalkingSound, setEnabled, initAudio, startKeepAlive, stopKeepAlive, isKeepAliveActive, selectedAnimal, setSelectedAnimal } = useAnimalSounds()
   const [soundEnabled, setSoundEnabled] = useState(true)
   const lastJumpIdRef = useRef<number | null>(null)
+  const lastStepIdRef = useRef<number | null>(null)
 
   // Start/stop audio keepalive when recording changes
   useEffect(() => {
@@ -61,6 +63,14 @@ export function JumpDetector({ accelerometer, isRecording }: JumpDetectorProps) 
       playAnimalSound(lastJump.height)
     }
   }, [lastJump, playAnimalSound])
+
+  // Play soft walking sound on each detected step
+  useEffect(() => {
+    if (lastStep && lastStep.id !== lastStepIdRef.current) {
+      lastStepIdRef.current = lastStep.id
+      playWalkingSound()
+    }
+  }, [lastStep, playWalkingSound])
 
   // Toggle sound
   const toggleSound = () => {

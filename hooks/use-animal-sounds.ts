@@ -50,61 +50,73 @@ export function useAnimalSounds() {
   const audioContextRef = useRef<AudioContext | null>(null)
   const isEnabledRef = useRef(true)
   const keepAliveIntervalRef = useRef<NodeJS.Timeout | null>(null)
+  const silentOscRef = useRef<OscillatorNode | null>(null)
   const isUnlockedRef = useRef(false)
   const [isKeepAliveActive, setIsKeepAliveActive] = useState(false)
   const [selectedAnimal, setSelectedAnimal] = useState<AnimalType>("frog")
   const [isAudioReady, setIsAudioReady] = useState(false)
 
-  // Initialize and unlock AudioContext for iOS
+  // Initialize and unlock AudioContext for iOS.
+  // Must be called synchronously within a user gesture (touchstart / click).
   const initAudio = useCallback(() => {
     if (!audioContextRef.current) {
       const AudioContextClass = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
       audioContextRef.current = new AudioContextClass()
     }
-    
+
     const ctx = audioContextRef.current
-    
-    // Resume if suspended (required on iOS)
+    if (ctx.state === "closed") return ctx
+
+    // Call resume() synchronously inside the gesture — do NOT await first.
     if (ctx.state === "suspended") {
       ctx.resume()
     }
-    
-    // iOS requires playing a sound during user gesture to "unlock" audio
-    if (!isUnlockedRef.current && ctx.state === "running") {
-      // Play a silent buffer to unlock iOS audio
-      const silentBuffer = ctx.createBuffer(1, 1, ctx.sampleRate)
+
+    if (!isUnlockedRef.current) {
+      // Short silent buffer played during the gesture to satisfy iOS's
+      // "audio must start in a user gesture" requirement.
+      const silentBuffer = ctx.createBuffer(1, ctx.sampleRate * 0.1, ctx.sampleRate)
       const source = ctx.createBufferSource()
       source.buffer = silentBuffer
       source.connect(ctx.destination)
-      source.start(0)
-      source.stop(0.001)
+      source.start()
+
+      // Permanent nearly-silent oscillator: an actively-running audio node
+      // prevents iOS from auto-suspending the context between jumps.
+      // ctx.resume() called from setInterval/sensor callbacks is silently
+      // ignored by iOS, so we keep the context alive instead of trying to
+      // wake it up. gain=0.001 (not 0) so iOS doesn't optimize the node away.
+      if (!silentOscRef.current) {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+        osc.frequency.value = 1      // 1 Hz, well below audible range
+        gain.gain.value = 0.001      // Inaudible but non-zero
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+        osc.start()
+        silentOscRef.current = osc
+      }
+
       isUnlockedRef.current = true
       setIsAudioReady(true)
     }
-    
+
     return ctx
   }, [])
 
+  // Interval-based poke as a secondary safety net (e.g. after phone call
+  // interruption where iOS closes the context). Primary prevention is the
+  // silent oscillator started in initAudio.
   const playKeepalive = useCallback(() => {
     const ctx = audioContextRef.current
     if (!ctx || ctx.state === "closed") return
     if (ctx.state === "suspended") ctx.resume()
-
-    const oscillator = ctx.createOscillator()
-    const gainNode = ctx.createGain()
-    oscillator.connect(gainNode)
-    gainNode.connect(ctx.destination)
-    oscillator.frequency.setValueAtTime(20, ctx.currentTime)
-    gainNode.gain.setValueAtTime(0.001, ctx.currentTime)
-    oscillator.start(ctx.currentTime)
-    oscillator.stop(ctx.currentTime + 0.1)
   }, [])
 
   const startKeepAlive = useCallback(() => {
     if (keepAliveIntervalRef.current) return
     initAudio()
-    keepAliveIntervalRef.current = setInterval(() => playKeepalive(), 5000)
-    playKeepalive()
+    keepAliveIntervalRef.current = setInterval(() => playKeepalive(), 2000)
     setIsKeepAliveActive(true)
   }, [initAudio, playKeepalive])
 
@@ -116,9 +128,27 @@ export function useAnimalSounds() {
     setIsKeepAliveActive(false)
   }, [])
 
+  // Unlock on the very first user gesture anywhere on the page so that
+  // sounds work even if the user taps "Start Recording" before any sound button.
+  useEffect(() => {
+    const unlockOnGesture = () => {
+      if (!isUnlockedRef.current) initAudio()
+    }
+    document.addEventListener("touchstart", unlockOnGesture, { once: true, passive: true })
+    document.addEventListener("click", unlockOnGesture, { once: true })
+    return () => {
+      document.removeEventListener("touchstart", unlockOnGesture)
+      document.removeEventListener("click", unlockOnGesture)
+    }
+  }, [initAudio])
+
   useEffect(() => {
     return () => {
       if (keepAliveIntervalRef.current) clearInterval(keepAliveIntervalRef.current)
+      if (silentOscRef.current) {
+        try { silentOscRef.current.stop() } catch { /* already stopped */ }
+        silentOscRef.current = null
+      }
       if (audioContextRef.current) audioContextRef.current.close()
     }
   }, [])
@@ -379,6 +409,140 @@ export function useAnimalSounds() {
     voiceOsc.stop(startTime + params.duration + 0.05)
   }, [])
 
+  // --- Walking sounds (soft, short, rounded — no sharp transients) ---
+
+  // FROG walk: a tiny soft "bup" — gentle sine blip with a mild body resonance
+  const playFrogWalk = useCallback((ctx: AudioContext) => {
+    const osc = ctx.createOscillator()
+    const filter = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+
+    osc.type = "sine"
+    filter.type = "bandpass"
+    filter.frequency.value = 260
+    filter.Q.value = 2.5
+
+    osc.connect(filter)
+    filter.connect(gain)
+    gain.connect(ctx.destination)
+
+    const t = ctx.currentTime
+    osc.frequency.setValueAtTime(310, t)
+    osc.frequency.exponentialRampToValueAtTime(200, t + 0.07)
+
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.35, t + 0.018)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.09)
+
+    osc.start(t)
+    osc.stop(t + 0.11)
+  }, [])
+
+  // DUCK walk: a muffled closed-beak "uh" — low sawtooth through a gentle lowpass
+  const playDuckWalk = useCallback((ctx: AudioContext) => {
+    const osc = ctx.createOscillator()
+    const lp = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+
+    osc.type = "sawtooth"
+    lp.type = "lowpass"
+    lp.frequency.value = 500
+    lp.Q.value = 1
+
+    osc.connect(lp)
+    lp.connect(gain)
+    gain.connect(ctx.destination)
+
+    const t = ctx.currentTime
+    osc.frequency.setValueAtTime(220, t)
+    osc.frequency.linearRampToValueAtTime(240, t + 0.03)
+    osc.frequency.exponentialRampToValueAtTime(190, t + 0.09)
+
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.28, t + 0.02)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1)
+
+    osc.start(t)
+    osc.stop(t + 0.12)
+  }, [])
+
+  // DOG walk: a gentle low "wuf" — soft fundamental with just one harmonic, no noise burst
+  const playDogWalk = useCallback((ctx: AudioContext) => {
+    const osc = ctx.createOscillator()
+    const filter = ctx.createBiquadFilter()
+    const gain = ctx.createGain()
+
+    // Soft two-harmonic wave (much gentler than the bark)
+    const real = new Float32Array([0, 1, 0.25])
+    const imag = new Float32Array(real.length).fill(0)
+    osc.setPeriodicWave(ctx.createPeriodicWave(real, imag))
+
+    filter.type = "lowpass"
+    filter.frequency.value = 600
+    filter.Q.value = 0.8
+
+    osc.connect(filter)
+    filter.connect(gain)
+    gain.connect(ctx.destination)
+
+    const t = ctx.currentTime
+    osc.frequency.setValueAtTime(200, t)
+    osc.frequency.exponentialRampToValueAtTime(140, t + 0.1)
+
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.3, t + 0.02)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.11)
+
+    osc.start(t)
+    osc.stop(t + 0.13)
+  }, [])
+
+  // CAT walk: a tiny "prrt" chirp — quick sine trill between two close pitches
+  const playCatWalk = useCallback((ctx: AudioContext) => {
+    const osc = ctx.createOscillator()
+    const gain = ctx.createGain()
+
+    osc.type = "sine"
+    osc.connect(gain)
+    gain.connect(ctx.destination)
+
+    const t = ctx.currentTime
+    // Quick trill: up then down
+    osc.frequency.setValueAtTime(420, t)
+    osc.frequency.linearRampToValueAtTime(560, t + 0.025)
+    osc.frequency.linearRampToValueAtTime(440, t + 0.055)
+    osc.frequency.exponentialRampToValueAtTime(350, t + 0.09)
+
+    gain.gain.setValueAtTime(0, t)
+    gain.gain.linearRampToValueAtTime(0.3, t + 0.015)
+    gain.gain.linearRampToValueAtTime(0.25, t + 0.055)
+    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.1)
+
+    osc.start(t)
+    osc.stop(t + 0.12)
+  }, [])
+
+  const playWalkingSound = useCallback((animal?: AnimalType) => {
+    if (!isEnabledRef.current) return
+
+    const ctx = audioContextRef.current
+    if (!ctx || ctx.state === "closed") return
+
+    if (ctx.state === "suspended") {
+      ctx.resume().then(() => playWalkingSound(animal))
+      return
+    }
+
+    let animalToPlay = animal || selectedAnimal
+    if (animalToPlay === "random") {
+      const animals: Exclude<AnimalType, "random">[] = ["frog", "duck", "dog", "cat"]
+      animalToPlay = animals[Math.floor(Math.random() * animals.length)]
+    }
+
+    const fn = { frog: playFrogWalk, duck: playDuckWalk, dog: playDogWalk, cat: playCatWalk }[animalToPlay]
+    fn(ctx)
+  }, [selectedAnimal, playFrogWalk, playDuckWalk, playDogWalk, playCatWalk])
+
   const playAnimalSound = useCallback((heightCm: number, animal?: AnimalType) => {
     if (!isEnabledRef.current) return
 
@@ -427,6 +591,7 @@ export function useAnimalSounds() {
 
   return {
     playAnimalSound,
+    playWalkingSound,
     setEnabled,
     initAudio,
     startKeepAlive,

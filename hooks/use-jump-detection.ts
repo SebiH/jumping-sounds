@@ -21,6 +21,14 @@ const FREEFALL_THRESHOLD = 0.4 // Below this G-force, consider it freefall
 const LANDING_THRESHOLD = 1.3 // Above this G-force, consider it landing
 const MIN_AIRTIME_MS = 80 // Minimum air time to count as a jump
 const MAX_AIRTIME_MS = 2000 // Maximum reasonable air time
+const STEP_THRESHOLD = 1.25 // G-force spike (without freefall) that indicates a footstep
+const MIN_STEP_INTERVAL_MS = 300 // Minimum time between detected steps
+const JUMP_COOLDOWN_MS = 600 // Ignore step detection this long after a jump landing
+
+export interface StepData {
+  id: number
+  timestamp: number
+}
 
 export function useJumpDetection() {
   const [jumps, setJumps] = useState<JumpData[]>([])
@@ -31,8 +39,12 @@ export function useJumpDetection() {
   })
   const [isDetecting, setIsDetecting] = useState(false)
   const [lastJump, setLastJump] = useState<JumpData | null>(null)
-  
+  const [lastStep, setLastStep] = useState<StepData | null>(null)
+
   const jumpIdRef = useRef(0)
+  const stepIdRef = useRef(0)
+  const lastStepTimeRef = useRef(0)
+  const lastJumpTimeRef = useRef(0)
   const stateRef = useRef<JumpDetectionState>(currentJump)
   
   useEffect(() => {
@@ -67,12 +79,20 @@ export function useJumpDetection() {
             takeoffTime: now,
             peakAcceleration: gForce,
           })
+        } else if (
+          gForce > STEP_THRESHOLD &&
+          now - lastStepTimeRef.current > MIN_STEP_INTERVAL_MS &&
+          now - lastJumpTimeRef.current > JUMP_COOLDOWN_MS
+        ) {
+          // Step detected: G-force spike with no freefall phase
+          lastStepTimeRef.current = now
+          setLastStep({ id: ++stepIdRef.current, timestamp: now })
         }
       } else {
         // In the air - looking for landing
         if (state.takeoffTime) {
           const airTime = now - state.takeoffTime
-          
+
           // Check for landing (high G-force impact)
           if (gForce > LANDING_THRESHOLD && airTime > MIN_AIRTIME_MS) {
             if (airTime < MAX_AIRTIME_MS) {
@@ -87,7 +107,9 @@ export function useJumpDetection() {
               setJumps((prev) => [newJump, ...prev].slice(0, 20)) // Keep last 20 jumps
               setLastJump(newJump)
             }
-            
+
+            lastJumpTimeRef.current = now
+
             // Reset state
             setCurrentJump({
               isInAir: false,
@@ -151,6 +173,7 @@ export function useJumpDetection() {
   return {
     jumps,
     lastJump,
+    lastStep,
     currentJump,
     isDetecting,
     stats,
